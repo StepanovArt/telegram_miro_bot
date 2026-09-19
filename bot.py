@@ -39,11 +39,15 @@ TG_TOKEN       = _require("TG_TOKEN")
 MIRO_TOKEN     = _require("MIRO_TOKEN")
 MIRO_BOARD_ID  = _require("MIRO_BOARD_ID")
 GEMINI_API_KEY = _require("GEMINI_API_KEY")
-NOTION_TOKEN   = _require("NOTION_TOKEN")
-_raw_page_id   = _require("NOTION_PAGE_ID").replace("-", "")
-if len(_raw_page_id) != 32:
-    raise SystemExit(f"[FATAL] NOTION_PAGE_ID должен быть 32 символа, получено {len(_raw_page_id)}")
-NOTION_PAGE_ID = f"{_raw_page_id[:8]}-{_raw_page_id[8:12]}-{_raw_page_id[12:16]}-{_raw_page_id[16:20]}-{_raw_page_id[20:]}"
+# Notion — опциональный режим, не требуем токен, если им не пользуются
+NOTION_TOKEN = os.environ.get("NOTION_TOKEN", "").strip()
+_raw_page_id = os.environ.get("NOTION_PAGE_ID", "").strip().replace("-", "")
+if _raw_page_id:
+    if len(_raw_page_id) != 32:
+        raise SystemExit(f"[FATAL] NOTION_PAGE_ID должен быть 32 символа, получено {len(_raw_page_id)}")
+    NOTION_PAGE_ID = f"{_raw_page_id[:8]}-{_raw_page_id[8:12]}-{_raw_page_id[12:16]}-{_raw_page_id[16:20]}-{_raw_page_id[20:]}"
+else:
+    NOTION_PAGE_ID = ""
 
 _raw_ids = os.environ.get("ALLOWED_USER_IDS", "").strip()
 if not _raw_ids:
