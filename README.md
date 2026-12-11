@@ -1,12 +1,16 @@
 # Telegram → Miro Inbox Bot
 
-A personal quick-capture bot. Send a text or voice message — the bot creates a sticky note in your Miro landing zone. In the evening, drag the stickers to their places on your calendar board manually.
+A personal quick-capture bot. Send a text or voice message — the bot puts a sticky note into the right day of your Miro calendar.
 
 ## How It Works
 
 - **Text** → sticky note on the board
 - **Voice** → transcribed via Gemini → sticky note on the board
-- Stickers land at `x = -2000`, vertical position depends on time of day (morning stickers higher, evening lower)
+- The sticky goes into today's cell of the calendar frame `Календарь · <Месяц> <год>` (e.g. `Календарь · Декабрь 2026`)
+- Another day: start the message with `завтра`, `послезавтра`, a weekday (`пт`, `friday`) or a date (`15.12`). Parsed by rules, no LLM
+- Each day cell holds 6 stickers in fixed slots; extra ones stack on top
+- No calendar frame for that month → the sticky lands in the drop zone at `x = -2000` and the bot says so
+- Dates are computed in `TIMEZONE` (default `Asia/Dubai`), not in the server's clock
 - Messages from unknown users are silently ignored (user_id whitelist)
 - Rate limit: 60 messages per hour
 
@@ -40,6 +44,8 @@ python bot.py
 | `MIRO_BOARD_ID` | Board ID from the URL (`/board/<ID>/`) |
 | `GEMINI_API_KEY` | Google Gemini API key |
 | `ALLOWED_USER_IDS` | Your Telegram user ID (get it from [@userinfobot](https://t.me/userinfobot)) |
+| `TIMEZONE` | Optional, default `Asia/Dubai` |
+| `GEMINI_MODEL` | Optional, Gemini model for voice transcription |
 
 ### Where to Get the Tokens
 
