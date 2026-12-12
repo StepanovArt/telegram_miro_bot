@@ -224,17 +224,21 @@ def place(text: str, now: datetime.datetime) -> str:
 # ---------------------------------------------------------------------------
 
 _SPLIT_PROMPT = (
-    "Transcribe this voice note and split it into separate tasks. The speaker may say several "
-    "tasks in one sentence. Return ONLY a JSON array of strings, one string per task: a short "
-    "task in the speaker's language (Russian or English), no numbering, no bullet, no quotes inside. "
-    "If the speaker names a day for a task (today, tomorrow, a weekday, or a date like 15.12), "
-    "put that day word at the start of that task's string, e.g. \"завтра позвонить Марио\". "
-    "One task in the note means an array with one string."
+    "This is a voice note in Russian or English with one or more tasks. Return ONLY JSON: "
+    "{\"transcript\": \"...\", \"tasks\": [\"...\"]}.\n"
+    "transcript: what the speaker said, word for word, without filler words (э, ну, типа, um) "
+    "and without false starts: when the speaker breaks off a word and restarts, keep only the finished word. "
+    "Change a word only if it was clearly misheard and the context makes the intended word obvious.\n"
+    "tasks: one string per task, even if several tasks are in one sentence. Keep the speaker's own words "
+    "and the full meaning: what to do, with whom, about what. Drop only lead-ins like «мне надо», «нужно», "
+    "\"I need to\". Do not summarize, guess or add anything. If the speaker names a day for a task "
+    "(today, tomorrow, a weekday, or a date like 15.12), put that day word at the start of that task, "
+    "e.g. \"завтра позвонить Марио\"."
 )
 
 
-def _voice_tasks(audio_path: str) -> list[str]:
-    """Голосовое → список задач. Gemini расшифровывает и делит на пункты."""
+def _voice_tasks(audio_path: str) -> tuple[list[str], str]:
+    """Голосовое → (задачи, расшифровка). Gemini расшифровывает и делит на пункты."""
     from google import genai
     from google.genai import types
 
@@ -249,14 +253,18 @@ def _voice_tasks(audio_path: str) -> list[str]:
     return split_tasks(response.text)
 
 
-def split_tasks(raw: str) -> list[str]:
-    """Ответ модели → задачи. Не JSON — режем по строкам, чтобы мысль не потерялась."""
+def split_tasks(raw: str) -> tuple[list[str], str]:
+    """Ответ модели → (задачи, расшифровка). Не JSON — режем по строкам, чтобы мысль не потерялась."""
+    transcript = ""
     try:
         data = json.loads(raw)
+        if isinstance(data, dict):
+            transcript = str(data.get("transcript") or "").strip()
+            data = data.get("tasks") or ([transcript] if transcript else [])
         tasks = [str(t).strip() for t in (data if isinstance(data, list) else [data])]
     except (json.JSONDecodeError, TypeError):
         tasks = [line.strip(" -•*\t") for line in raw.splitlines()]
-    return [t for t in tasks if t] or [raw.strip()]
+    return [t for t in tasks if t] or [raw.strip()], transcript
 
 
 async def _download_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
@@ -285,10 +293,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text("⚠️ Не долетело: слишком много сообщений, подожди немного (лимит 60/час)")
         return
     try:
+        transcript = ""
         if update.message.voice:
             audio_path = await _download_voice(update, context)
             try:
-                tasks = await asyncio.to_thread(_voice_tasks, audio_path)
+                tasks, transcript = await asyncio.to_thread(_voice_tasks, audio_path)
                 log.info("voice split user=%s: %d tasks", user.id, len(tasks))
             except Exception as e:
                 log.warning("transcription failed user=%s: %s", user.id, e)
@@ -302,6 +311,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         lines = []
         for task in tasks:  # по очереди: каждый следующий пункт встаёт под предыдущим
             lines.append(await asyncio.to_thread(place, task, now))
+        if transcript:  # видно, что услышала модель: ошибка в расшифровке или в делении на задачи
+            lines.append(f"\n🎤 {transcript}")
         await update.message.reply_text("\n".join(lines))
         log.info("bullets created user=%s n=%d", user.id, len(lines))
     except Exception as e:
