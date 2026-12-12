@@ -1,5 +1,7 @@
 import asyncio
 import datetime
+import html
+import json
 import logging
 import os
 import re
@@ -107,7 +109,8 @@ def parse_date(text: str, today: datetime.date) -> tuple[datetime.date, str]:
     return today, text
 
 # ---------------------------------------------------------------------------
-# Miro: календарь — фрейм «Календарь · Декабрь 2026», день — прямоугольник с числом
+# Miro: календарь — фрейм «Календарь · Декабрь 2026», день — прямоугольник с числом,
+# задача — текстовый пункт «• …» в ячейке дня
 # ---------------------------------------------------------------------------
 
 _MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
@@ -159,47 +162,79 @@ def _calendar(d: datetime.date):
     return result
 
 
-def _slot(left: float, top: float, n: int) -> tuple[float, float]:
-    """Центр n-го стикера в ячейке: 3 в ряд, 2 ряда; седьмой и дальше — лесенкой поверх."""
-    k, r, extra = n % 3, (n // 3) % 2, (n // 6) * 16
-    return left + 78 + k * 132 + extra, top + 139 + r * 150 + extra
+_FONT = 18          # кегль пункта
+_LINE_H = 26        # высота строки при таком кегле
+_CHARS_PER_LINE = 34
+_GAP = 8            # зазор между пунктами
+_PAD = 20           # отступ от края ячейки
+_FIRST_TOP = 60     # первый пункт — под числом дня
 
 
-def _sticky(text: str, position: dict, parent_id: str = None) -> None:
+def _height(text: str) -> float:
+    """Оценка высоты текста до того, как Miro его отрисует."""
+    lines = sum(max(1, -(-len(part) // _CHARS_PER_LINE)) for part in text.split("\n"))
+    return lines * _LINE_H + 10
+
+
+def _bullet(text: str, left: float, top: float, width: float, parent_id: str = None) -> None:
+    """Пункт «• текст»: левый верхний угол в (left, top). Miro ставит по центру, поэтому
+    сначала оцениваем высоту, а после создания подвигаем на реальную."""
+    content = "• " + html.escape(text.strip())
+    est = _height(content)
     body = {
-        "data": {"content": text, "shape": "square"},
-        "style": {"fillColor": "light_yellow"},
-        "position": position,
-        "geometry": {"width": 120},
+        "data": {"content": f"<p>{content}</p>"},
+        "style": {"fontSize": str(_FONT), "textAlign": "left", "color": "#1a1a1a"},
+        "position": {"x": left + width / 2, "y": top + est / 2},
+        "geometry": {"width": width},
     }
     if parent_id:
         body["parent"] = {"id": parent_id}
-    _miro("POST", "/sticky_notes", json=body)
+    item = _miro("POST", "/texts", json=body)
+    real = (item.get("geometry") or {}).get("height")
+    if real and abs(real - est) > 2:
+        _miro("PATCH", f"/texts/{item['id']}", json={"position": {"x": left + width / 2, "y": top + real / 2}})
 
 
-def place(text: str) -> str:
-    """Ставит стикер в ячейку дня; без календаря — во входящие. Возвращает ответ для чата."""
-    now = datetime.datetime.now(TZ)
+def _bottom(item: dict) -> float:
+    g = item.get("geometry") or {}
+    h = g.get("height") or _height(re.sub(r"<[^>]+>", "", item.get("data", {}).get("content") or ""))
+    return item["position"]["y"] + h / 2
+
+
+def place(text: str, now: datetime.datetime) -> str:
+    """Ставит пункт в ячейку дня под последним; без календаря — во входящие. Возвращает строку для чата."""
     day, text = parse_date(text, now.date())
     cal = _calendar(day)
     if cal and day.day in cal[1]:
         frame_id, cells = cal
         left, top, w, h = cells[day.day]
-        inside = [s for s in _list_items({"type": "sticky_note", "parent_item_id": frame_id})
-                  if left <= s["position"]["x"] <= left + w and top <= s["position"]["y"] <= top + h]
-        x, y = _slot(left, top, len(inside))
-        _sticky(text, {"x": x, "y": y}, frame_id)
-        return f"📌 {day:%d.%m}" + (" (ячейка полная, положил сверху)" if len(inside) >= 6 else "")
+        inside = [t for t in _list_items({"type": "text", "parent_item_id": frame_id})
+                  if left <= t["position"]["x"] <= left + w and top <= t["position"]["y"] <= top + h]
+        y = max([top + _FIRST_TOP] + [_bottom(t) + _GAP for t in inside])
+        _bullet(text, left + _PAD, y, w - 2 * _PAD, frame_id)
+        full = " (ячейка переполнена)" if y + _LINE_H > top + h else ""
+        return f"📌 {day:%d.%m} · {text}{full}"
     # Запасной путь: зона высадки слева, утренние выше, вечерние ниже
     seconds = now.hour * 3600 + now.minute * 60 + now.second
-    _sticky(text, {"x": -2000 + (now.second - 30) * 5, "y": seconds / 30})
-    return f"📌 Во входящие: нет календаря «{_MONTHS[day.month - 1]} {day.year}»"
+    _bullet(text, -2200, seconds / 30, 400)
+    return f"📌 Во входящие ({_MONTHS[day.month - 1]} {day.year} без календаря) · {text}"
 
 # ---------------------------------------------------------------------------
 # Gemini — транскрипция аудио
 # ---------------------------------------------------------------------------
 
-def _transcribe(audio_path: str) -> str:
+_SPLIT_PROMPT = (
+    "Transcribe this voice note and split it into separate tasks. The speaker may say several "
+    "tasks in one sentence. Return ONLY a JSON array of strings, one string per task: a short "
+    "task in the speaker's language (Russian or English), no numbering, no bullet, no quotes inside. "
+    "If the speaker names a day for a task (today, tomorrow, a weekday, or a date like 15.12), "
+    "put that day word at the start of that task's string, e.g. \"завтра позвонить Марио\". "
+    "One task in the note means an array with one string."
+)
+
+
+def _voice_tasks(audio_path: str) -> list[str]:
+    """Голосовое → список задач. Gemini расшифровывает и делит на пункты."""
     from google import genai
     from google.genai import types
 
@@ -208,17 +243,20 @@ def _transcribe(audio_path: str) -> str:
         audio_bytes = f.read()
     response = client.models.generate_content(
         model=GEMINI_MODEL,
-        contents=[
-            types.Part.from_bytes(data=audio_bytes, mime_type="audio/ogg"),
-            (
-                "Transcribe this audio. Return ONLY the transcription as a single "
-                "short line suitable for a sticky note. No preamble, no quotes, "
-                "no formatting. If the audio contains a task, phrase it as a task. "
-                "If the audio starts with a day (today, tomorrow, a weekday or a date), keep it at the start."
-            ),
-        ],
+        contents=[types.Part.from_bytes(data=audio_bytes, mime_type="audio/ogg"), _SPLIT_PROMPT],
+        config=types.GenerateContentConfig(response_mime_type="application/json"),
     )
-    return response.text.strip()
+    return split_tasks(response.text)
+
+
+def split_tasks(raw: str) -> list[str]:
+    """Ответ модели → задачи. Не JSON — режем по строкам, чтобы мысль не потерялась."""
+    try:
+        data = json.loads(raw)
+        tasks = [str(t).strip() for t in (data if isinstance(data, list) else [data])]
+    except (json.JSONDecodeError, TypeError):
+        tasks = [line.strip(" -•*\t") for line in raw.splitlines()]
+    return [t for t in tasks if t] or [raw.strip()]
 
 
 async def _download_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
@@ -235,7 +273,8 @@ async def _download_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
-        "Пиши или говори задачу — поставлю её в календарь на сегодня.\n"
+        "Пиши или говори задачи — поставлю их пунктами в календарь на сегодня.\n"
+        "В голосовом можно сразу несколько задач.\n"
         "Другой день: «завтра …», «пт …», «15.12 …»."
     )
 
@@ -249,21 +288,24 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         if update.message.voice:
             audio_path = await _download_voice(update, context)
             try:
-                text = await asyncio.to_thread(_transcribe, audio_path)
-                log.info("voice transcribed user=%s: %.80s", user.id, text)
+                tasks = await asyncio.to_thread(_voice_tasks, audio_path)
+                log.info("voice split user=%s: %d tasks", user.id, len(tasks))
             except Exception as e:
                 log.warning("transcription failed user=%s: %s", user.id, e)
-                text = "🎤 голосовое, транскрипция не удалась"
+                tasks = ["🎤 голосовое, транскрипция не удалась"]
             finally:
                 os.unlink(audio_path)
         else:
-            text = update.message.text
+            tasks = [update.message.text]  # с клавиатуры — как есть, одним пунктом
 
-        reply = await asyncio.to_thread(place, text)
-        await update.message.reply_text(reply)
-        log.info("sticky created user=%s %s: %.80s", user.id, reply, text)
+        now = datetime.datetime.now(TZ)
+        lines = []
+        for task in tasks:  # по очереди: каждый следующий пункт встаёт под предыдущим
+            lines.append(await asyncio.to_thread(place, task, now))
+        await update.message.reply_text("\n".join(lines))
+        log.info("bullets created user=%s n=%d", user.id, len(lines))
     except Exception as e:
-        log.exception("sticky creation failed user=%s", user.id)
+        log.exception("bullet creation failed user=%s", user.id)
         await update.message.reply_text(f"⚠️ Не долетело: {e}")
 
 # ---------------------------------------------------------------------------

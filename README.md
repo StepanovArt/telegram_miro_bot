@@ -1,15 +1,15 @@
 # Telegram → Miro Inbox Bot
 
-A personal quick-capture bot. Send a text or voice message — the bot puts a sticky note into the right day of your Miro calendar.
+A personal quick-capture bot. Send a text or voice message — the bot adds a bullet `• task` to the right day of your Miro calendar.
 
 ## How It Works
 
-- **Text** → sticky note on the board
-- **Voice** → transcribed via Gemini → sticky note on the board
-- The sticky goes into today's cell of the calendar frame `Календарь · <Месяц> <год>` (e.g. `Календарь · Декабрь 2026`)
+- **Text** → one bullet, as typed
+- **Voice** → Gemini transcribes it and splits it into tasks → one bullet per task, each on its own line
+- Bullets go into today's cell of the calendar frame `Календарь · <Месяц> <год>` (e.g. `Календарь · Декабрь 2026`)
 - Another day: start the message with `завтра`, `послезавтра`, a weekday (`пт`, `friday`) or a date (`15.12`). Parsed by rules, no LLM
 - Each day cell holds 6 stickers in fixed slots; extra ones stack on top
-- No calendar frame for that month → the sticky lands in the drop zone at `x = -2000` and the bot says so
+- No calendar frame for that month → the bullet lands in the drop zone at `x = -2000` and the bot says so
 - Dates are computed in `TIMEZONE` (default `Asia/Dubai`), not in the server's clock
 - Messages from unknown users are silently ignored (user_id whitelist)
 - Rate limit: 60 messages per hour
