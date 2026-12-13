@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
-from telegram import Update
+from telegram import ReplyKeyboardRemove, Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
 load_dotenv()
@@ -279,18 +279,29 @@ async def _download_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 # Хендлеры
 # ---------------------------------------------------------------------------
 
+# Старая версия бота оставила в Telegram клавиатуру «📋 Miro / 📓 Notion».
+# Telegram держит её, пока бот сам не пришлёт команду убрать, поэтому убираем в каждом ответе.
+_NO_KEYBOARD = ReplyKeyboardRemove()
+_OLD_BUTTONS = {"📋 Miro", "📓 Notion"}
+
+
 async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         "Пиши или говори задачи — поставлю их пунктами в календарь на сегодня.\n"
         "В голосовом можно сразу несколько задач.\n"
-        "Другой день: «завтра …», «пт …», «15.12 …»."
+        "Другой день: «завтра …», «пт …», «15.12 …».",
+        reply_markup=_NO_KEYBOARD,
     )
 
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     if not _check_rate(user.id):
-        await update.message.reply_text("⚠️ Не долетело: слишком много сообщений, подожди немного (лимит 60/час)")
+        await update.message.reply_text("⚠️ Не долетело: слишком много сообщений, подожди немного (лимит 60/час)",
+                                        reply_markup=_NO_KEYBOARD)
+        return
+    if update.message.text in _OLD_BUTTONS:  # нажатие старой кнопки — не задача
+        await update.message.reply_text("Кнопки убраны, просто пиши задачу.", reply_markup=_NO_KEYBOARD)
         return
     try:
         transcript = ""
@@ -313,11 +324,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             lines.append(await asyncio.to_thread(place, task, now))
         if transcript:  # видно, что услышала модель: ошибка в расшифровке или в делении на задачи
             lines.append(f"\n🎤 {transcript}")
-        await update.message.reply_text("\n".join(lines))
+        await update.message.reply_text("\n".join(lines), reply_markup=_NO_KEYBOARD)
         log.info("bullets created user=%s n=%d", user.id, len(lines))
     except Exception as e:
         log.exception("bullet creation failed user=%s", user.id)
-        await update.message.reply_text(f"⚠️ Не долетело: {e}")
+        await update.message.reply_text(f"⚠️ Не долетело: {e}", reply_markup=_NO_KEYBOARD)
 
 # ---------------------------------------------------------------------------
 # Запуск
