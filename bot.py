@@ -208,8 +208,10 @@ def place(text: str, now: datetime.datetime) -> str:
     if cal and day.day in cal[1]:
         frame_id, cells = cal
         left, top, w, h = cells[day.day]
+        # Блок итога дня от бота-коуча («✓ …», «↻ …») прижат к низу ячейки — его не считаем
         inside = [t for t in _list_items({"type": "text", "parent_item_id": frame_id})
-                  if left <= t["position"]["x"] <= left + w and top <= t["position"]["y"] <= top + h]
+                  if left <= t["position"]["x"] <= left + w and top <= t["position"]["y"] <= top + h
+                  and not re.sub(r"<[^>]+>", "", t.get("data", {}).get("content") or "").lstrip().startswith(("✓", "↻"))]
         y = max([top + _FIRST_TOP] + [_bottom(t) + _GAP for t in inside])
         _bullet(text, left + _PAD, y, w - 2 * _PAD, frame_id)
         full = " (ячейка переполнена)" if y + _LINE_H > top + h else ""
