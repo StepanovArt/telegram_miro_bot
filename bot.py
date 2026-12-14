@@ -162,9 +162,9 @@ def _calendar(d: datetime.date):
     return result
 
 
-_FONT = 18          # кегль пункта
-_LINE_H = 26        # высота строки при таком кегле
-_CHARS_PER_LINE = 34
+_FONT = 14          # кегль пункта
+_LINE_H = 20        # высота строки при таком кегле
+_CHARS_PER_LINE = 46
 _GAP = 8            # зазор между пунктами
 _PAD = 20           # отступ от края ячейки
 _FIRST_TOP = 60     # первый пункт — под числом дня
